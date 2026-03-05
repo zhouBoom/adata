@@ -45,6 +45,10 @@ class SunRequests(object):
     def __init__(self, sun_proxy: SunProxy = None) -> None:
         super().__init__()
         self.sun_proxy = sun_proxy
+        # 频率限制：{domain: {'count': int, 'reset_time': float}}
+        self.rate_limit = {}
+        # 默认每分钟请求次数限制
+        self.default_limit = 30
 
     def request(self, method='get', url=None, times=3, retry_wait_time=1588, proxies=None, wait_time=None, **kwargs):
         """
@@ -58,9 +62,11 @@ class SunRequests(object):
         :param kwargs: 其它 requests 参数，用法相同
         :return: res
         """
-        # 1. 获取设置代理
+        # 1. 检查频率限制
+        self.__check_rate_limit(url)
+        # 2. 获取设置代理
         proxies = self.__get_proxies(proxies)
-        # 2. 请求数据结果
+        # 3. 请求数据结果
         res = None
         for i in range(times):
             if wait_time:
@@ -72,6 +78,52 @@ class SunRequests(object):
             if i == times - 1:
                 return res
         return res
+
+    def set_rate_limit(self, domain, limit):
+        """
+        设置域名的请求频率限制
+        :param domain: 域名
+        :param limit: 每分钟请求次数限制
+        """
+        self.rate_limit[domain] = {'limit': limit}
+
+    def __check_rate_limit(self, url):
+        """
+        检查频率限制
+        :param url: 请求URL
+        :return: True 表示通过，False 表示需要等待
+        """
+        from urllib.parse import urlparse
+        parsed_url = urlparse(url)
+        domain = parsed_url.netloc
+        
+        current_time = time.time()
+        
+        # 检查是否存在该域名的限制配置
+        if domain not in self.rate_limit:
+            # 默认为30次/分钟
+            self.rate_limit[domain] = {'limit': self.default_limit, 'count': 0, 'reset_time': current_time + 60}
+        
+        domain_info = self.rate_limit[domain]
+        
+        # 检查是否需要重置计数
+        if current_time >= domain_info.get('reset_time', 0):
+            domain_info['count'] = 0
+            domain_info['reset_time'] = current_time + 60
+        
+        # 检查是否超过限制
+        if domain_info['count'] >= domain_info['limit']:
+            # 计算需要等待的时间
+            wait_time = domain_info['reset_time'] - current_time
+            if wait_time > 0:
+                time.sleep(wait_time)
+                # 重置计数
+                domain_info['count'] = 0
+                domain_info['reset_time'] = time.time() + 60
+        
+        # 增加计数
+        domain_info['count'] += 1
+        return True
 
     def __get_proxies(self, proxies):
         """
